@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: api-gateway
+  messages:
+    basename: i18n/messages
+    encoding: UTF-8
+    fallback-to-system-locale: false
+  web:
+    locale: en
+    locale-resolver: accept-header
+  cloud:
+    gateway:
+      routes:
+        - id: auth-service
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/**
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+server:
+  port: ${SERVER_PORT:8080}
+
+gateway:
+  cors:
+    allowed-origins:
+      - http://localhost:4200
+      - http://192.168.0.123:8181
+    allowed-methods: GET,POST,PUT,DELETE,PATCH,OPTIONS
+    allowed-headers: "*"
+    exposed-headers: X-Correlation-Id,X-Request-Id,X-User-Id
+    allow-credentials: true
+    max-age: 3600
+
+auth:
+  jwt:
+    issuer: techasians-user-service
+    public-key: |
+      -----BEGIN PUBLIC KEY-----
+      MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0tMd7A/8w1svpt3f+kbq
+      J5qOWwTV+Sn8tDzqq4YRkqVOVxNGynSyna5YS6CH1y2fp+y3igwtbj4r7yDXjSEp
+      jL7tZRDLKHc1NDFz9DxKLJ4r3wHz2SOSxZCDxmoCru+DuQl/MlODgRWxlMB5OqWe
+      y2Q3IlD69CsjG61qbCrlanJMQyyLUtKLWTBKQi4Q5BMbSU2JPHe9U29/DQBu74dt
+      5HkPZfrqaoJhNum1iZ8Z0XC6NiZGpsXeJNCt8Z/EyTI2BvLkMH+rVZlVaZNn4fAC
+      CwVt8a7IKdVWc9AKFqOsxLIGW6DocmsKR7Vg80kOKzO++VjDuz0yAtxiym8TlTvX
+      6wIDAQAB
+      -----END PUBLIC KEY-----
