@@ -36,89 +36,64 @@ public class SessionValidationFilter implements GlobalFilter, Ordered {
     private final ObjectMapper objectMapper;
 
     @Override
-    public Mono<Void> filter(
-            ServerWebExchange exchange,
-            GatewayFilterChain chain
-    ) {
-
+    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String path = exchange.getRequest().getPath().value();
 
         if (isPublicPath(path)) {
             return chain.filter(exchange);
         }
-
         return exchange.getPrincipal()
                 .cast(Authentication.class)
-                .map(Authentication::getPrincipal)
-                .cast(Jwt.class)
-                .flatMap(jwt -> {
+                .switchIfEmpty(Mono.defer(() -> Mono.error(new IllegalStateException("Unauthenticated"))))
+                .flatMap(authentication -> {
+
+                    Object principal = authentication.getPrincipal();
+
+                    if (!(principal instanceof Jwt jwt)) {
+                        return unauthorized(
+                                exchange,
+                                "Invalid authentication principal"
+                        );
+                    }
 
                     Long userId = parseLong(jwt.getSubject());
-
                     if (userId == null) {
-                        return unauthorized(
-                                exchange,
-                                "Invalid subject"
-                        );
+                        return unauthorized(exchange, "Invalid subject");
                     }
-
-                    Long sessionId = parseLong(
-                            jwt.getClaim(CLAIM_SESSION_ID)
-                    );
-
+                    Long sessionId = parseLong(jwt.getClaim(CLAIM_SESSION_ID));
                     if (sessionId == null) {
-                        return unauthorized(
-                                exchange,
-                                "Invalid session id"
-                        );
+                        return unauthorized(exchange, "Invalid session id");
                     }
-
+                    String sessionKey = buildKey(sessionId);
                     return sessionRedisTemplate.opsForValue()
-                            .get(buildKey(sessionId))
-                            .switchIfEmpty(
-                                    unauthorized(exchange, "Session not found")
-                                            .then(Mono.empty())
-                            )
+                            .get(sessionKey)
+                            .switchIfEmpty(Mono.defer(() -> {
+                                return Mono.error(new IllegalStateException("Session not found"));
+                            }))
                             .flatMap(session -> {
-
                                 if (!session.isActive()) {
-                                    return unauthorized(
-                                            exchange,
-                                            "Session inactive"
-                                    );
+                                    return unauthorized(exchange, "Session inactive");
                                 }
-
                                 if (session.userId() == null || session.expiredAt() == null) {
-                                    return unauthorized(
-                                            exchange,
-                                            "Session data invalid"
-                                    );
+                                    return unauthorized(exchange, "Session data invalid");
                                 }
-
                                 if (!session.userId().equals(userId)) {
-                                    return unauthorized(
-                                            exchange,
-                                            "Session user mismatch"
-                                    );
+                                    return unauthorized(exchange, "Session user mismatch");
                                 }
-
-                                if (session.expiredAt()
-                                        .isBefore(Instant.now())) {
-
-                                    return unauthorized(
-                                            exchange,
-                                            "Session expired"
-                                    );
+                                if (session.expiredAt().isBefore(Instant.now())) {
+                                    return unauthorized(exchange, "Session expired");
                                 }
-
                                 return chain.filter(exchange);
-                            });
+                            })
+                            .onErrorResume(IllegalStateException.class, ex ->
+                                    unauthorized(exchange, ex.getMessage())
+                            );
                 })
                 .onErrorResume(ClassCastException.class, ex ->
                         unauthorized(exchange, "Invalid authentication principal")
                 )
-                .switchIfEmpty(
-                        unauthorized(exchange, "Unauthenticated")
+                .onErrorResume(IllegalStateException.class, ex ->
+                        unauthorized(exchange, ex.getMessage())
                 );
     }
 
@@ -155,8 +130,15 @@ public class SessionValidationFilter implements GlobalFilter, Ordered {
             String reason
     ) {
         log.warn("Unauthorized request path={} reason={}", exchange.getRequest().getPath().value(), reason);
+        if (exchange.getResponse().isCommitted()) {
+            return Mono.empty();
+        }
+
         exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        exchange.getResponse().beforeCommit(() -> {
+            exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+            return Mono.empty();
+        });
 
         ErrorResponse response = new ErrorResponse(
                 false,

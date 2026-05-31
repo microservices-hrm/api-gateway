@@ -12,9 +12,14 @@ spring:
     gateway:
       routes:
         - id: auth-service
-          uri: http://user-service:8081
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
           predicates:
-            - Path=/api/v1/**
+            - Path=/api/v1/auth/**,/api/v1/roles/**,/api/v1/permissions/**
+
+        - id: hrm-core-service
+          uri: http://localhost:8082
+          predicates:
+            - Path=/api/v1/employees/**,/api/v1/departments/**,/api/v1/positions/**
   data:
     redis:
       host: ${REDIS_HOST:192.168.0.3}
